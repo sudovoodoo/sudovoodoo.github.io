@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Pickle Rick — CTF write-up and security analysis by sudovoodoo.">
+<title>Pickle Rick | sudovoodoo</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2712%27 fill=%27%230d0d0d%27/%3E%3Ctext x=%2732%27 y=%2746%27 text-anchor=%27middle%27 font-family=%27Arial,sans-serif%27 font-size=%2748%27 font-weight=%27700%27 fill=%27white%27%3Es%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="../../assets/style.css">
+<script src="../../assets/script.js" defer></script>
+</head>
+<body id="top">
+<header><div class="shell topbar"><a class="brand" href="../../" aria-label="Home">sudovoodoo</a><nav class="tabs" aria-label="Main navigation"><a href="../../writeups/" class="active" aria-current="page">Write-ups</a></nav></div><div class="reading-track" id="reading-track" aria-hidden="true"><div id="reading-bar"></div></div></header>
+<main class="shell" id="main">
+<article data-page="pickle-rick"><div class="report-top"><div class="crumb"><a href="../../writeups/tryhackme/">TryHackMe</a><span>/</span><span>Pickle Rick</span></div><h1>Pickle Rick</h1><p class="report-sub">CTF Write-up &amp; Security Analysis</p><div class="meta"><span>sudovoodoo</span><time datetime="2026-12-25">Dec 25, 2026</time><a href="https://tryhackme.com/room/picklerick" target="_blank" rel="noopener noreferrer">Room on TryHackMe</a><span>10 min read</span></div><div class="topic-tags" aria-label="Topics"><span>Linux</span><span>Web</span><span>CTF</span></div><div class="stats"><div class="stat"><span>Ingredients</span><strong>3 / 3</strong></div><div class="stat"><span>Environment</span><strong>CTF Lab</strong></div><div class="stat"><span>Status</span><strong>Completed</strong></div></div></div>
+<div class="report-grid"><aside class="toc" aria-label="Table of contents"><h2>On this page</h2><ul><li><a data-section="overview" href="#overview">1. Executive Summary</a></li><li><a data-section="recon" href="#recon">2. Reconnaissance</a></li><li><a data-section="access" href="#access">3. Web Application &amp; First Ingredient</a></li><li><a data-section="filesystem" href="#filesystem">4. Second Ingredient</a></li><li><a data-section="privileges" href="#privileges">5. Third Ingredient &amp; Privilege Escalation</a></li><li><a data-section="findings" href="#findings">6. Findings</a></li><li><a data-section="lessons" href="#lessons">7. Lessons Learned</a></li><li><a data-section="conclusion" href="#conclusion">8. Conclusion</a></li></ul></aside><div class="article-body">
+<p class="objective"><strong>Scope:</strong> Pickle Rick, an authorized TryHackMe CTF lab. Initial assessment: December 25, 2026; additional evidence: December 26. The target address is replaced with the reserved example hostname <code>pickle-rick.example</code>. Credentials, sensitive paths, and all challenge answers are redacted for publication.</p>
+<h2 id="overview">1. Executive Summary</h2>
+<p>I completed all three objectives in Pickle Rick. The key findings were exposed credentials, an authenticated command interface, excessive filesystem permissions and an unrestricted sudo policy for the web service account. The policy shows a potentially broken privilege boundary; the completion screenshot confirms room completion, not a fully documented root session.</p>
+<h2 id="recon">2. Reconnaissance</h2>
+<h3>2.1 Port scanning</h3>
+<p>I started with Nmap to identify the exposed services. Two of the 1,000 scanned TCP ports were open:</p>
+<div class="table-wrap"><table><thead><tr><th>Port</th><th>Service</th><th>Version</th></tr></thead><tbody><tr><td>22/tcp</td><td>SSH</td><td>OpenSSH 8.2p1 Ubuntu 4ubuntu0.11</td></tr><tr><td>80/tcp</td><td>HTTP</td><td>Apache httpd 2.4.41 (Ubuntu)</td></tr></tbody></table></div>
+<div class="terminal"><div class="terminal-head">Nmap output · anonymized host and host-key fingerprints</div><pre><code><span class="cmd">nmap -sC -sV pickle-rick.example</span>
+
+Starting Nmap 7.993 ( https://nmap.org ) at 2026-12-26 10:52 +0200
+Nmap scan report for pickle-rick.example
+Host is up (0.038s latency).
+Not shown: 998 closed tcp ports (reset)
+PORT   STATE SERVICE VERSION
+22/tcp open  ssh     OpenSSH 8.2p1 Ubuntu 4ubuntu0.11 (Ubuntu Linux; protocol 2.0)
+| ssh-hostkey:
+|   3072 [fingerprint redacted] (RSA)
+|   256 [fingerprint redacted] (ECDSA)
+|_  256 [fingerprint redacted] (ED25519)
+80/tcp open  http    Apache httpd 2.4.41 ((Ubuntu))
+|_http-server-header: Apache/2.4.41 (Ubuntu)
+|_http-title: Rick is sup4r cool
+Service Info: OS: Linux; CPE: cpe:/o:linux:linux_kernel
+
+Service detection performed. Please report any incorrect results at https://nmap.org/submit/ .
+Nmap done: 1 IP address (1 host up) scanned in 14.08 seconds</code></pre></div>
+<p>Neither service version established a vulnerability. The HTTP title matched the room, so I focused on the web application.</p>
+<h3>2.2 Directory enumeration</h3>
+<p>Gobuster completed 18,452 checks against common paths and file extensions. The results showed public pages, a login form and redirects from the portal to the login page. The 403 responses were not treated as proof that the corresponding files existed.</p>
+<details class="log-disclosure"><summary>Full Gobuster output <span class="log-count">18,452 checks</span></summary><div class="terminal"><div class="terminal-head">Gobuster output · anonymized host</div><pre><code><span class="cmd">gobuster dir -u http://pickle-rick.example -w /usr/share/wordlists/dirb/common.txt -x php,html,txt</span>
+
+===============================================================
+Gobuster v3.8.2
+by OJ Reeves (@TheColonial) &amp; Christian Mehlmauer (@firefart)
+===============================================================
+[+] Url:                     http://pickle-rick.example
+[+] Method:                  GET
+[+] Threads:                 10
+[+] Wordlist:                /usr/share/wordlists/dirb/common.txt
+[+] Negative Status codes:   404
+[+] User Agent:              gobuster/3.8.2
+[+] Extensions:              php,html,txt
+[+] Timeout:                 10s
+===============================================================
+Starting gobuster in directory enumeration mode
+===============================================================
+.hta.txt             (Status: 403) [Size: 277]
+.hta.html            (Status: 403) [Size: 277]
+.hta                 (Status: 403) [Size: 277]
+.hta.php             (Status: 403) [Size: 277]
+.htaccess            (Status: 403) [Size: 277]
+.htaccess.txt        (Status: 403) [Size: 277]
+.htpasswd            (Status: 403) [Size: 277]
+.htpasswd.txt        (Status: 403) [Size: 277]
+.htaccess.html       (Status: 403) [Size: 277]
+.htpasswd.html       (Status: 403) [Size: 277]
+.htaccess.php        (Status: 403) [Size: 277]
+.htpasswd.php        (Status: 403) [Size: 277]
+assets               (Status: 301) [Size: 313] [--&gt; http://pickle-rick.example/assets/]
+denied.php           (Status: 302) [Size: 0] [--&gt; /login.php]
+index.html           (Status: 200) [Size: 1062]
+index.html           (Status: 200) [Size: 1062]
+login.php            (Status: 200) [Size: 882]
+portal.php           (Status: 302) [Size: 0] [--&gt; /login.php]
+robots.txt           (Status: 200) [Size: 17]
+robots.txt           (Status: 200) [Size: 17]
+server-status        (Status: 403) [Size: 277]
+Progress: 18452 / 18452 (100.00%)
+===============================================================
+Finished
+===============================================================</code></pre></div></details>
+<p>The redirects showed an authentication flow, not proof of effective authorization.</p>
+<h2 id="access">3. Web Application and First Ingredient</h2>
+<h3>3.1 Source inspection</h3>
+<p>The landing page explained the room's objective and displayed the title <code>Rick is sup4r cool</code>. I examined the HTML rather than relying solely on the rendered page.</p>
+<div class="terminal"><div class="terminal-head">HTML source · relevant structure</div><pre><code>&lt;!DOCTYPE html&gt;
+&lt;html lang=&quot;en&quot;&gt;
+&lt;head&gt;
+  &lt;title&gt;Rick is sup4r cool&lt;/title&gt;
+  &lt;meta charset=&quot;utf-8&quot;&gt;
+  &lt;link rel=&quot;stylesheet&quot; href=&quot;assets/bootstrap.min.css&quot;&gt;
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;!-- [application content] --&gt;
+  &lt;!-- [developer note containing a username] --&gt;
+&lt;/body&gt;
+&lt;/html&gt;</code></pre></div>
+<p>A developer comment contained the application's username:</p>
+<div class="terminal"><div class="terminal-head">HTML comment · credential value redacted</div><pre><code>&lt;!--
+    Note to self, remember username!
+    Username: [redacted]
+--&gt;</code></pre></div>
+<h3>3.2 Public credential disclosure</h3>
+<p>Another public resource returned a 17-byte response containing a standalone string rather than crawler directives. The string proved to be sensitive authentication information. Together with the HTML comment, this exposed working credentials to unauthenticated visitors.</p>
+<div class="terminal"><div class="terminal-head">Recorded HTTP response and content summary</div><pre><code>Resource: /robots.txt
+HTTP status: 200 OK
+Reported response size: 17 bytes
+Response body: [credential value redacted]</code></pre></div>
+<p>The issue is the presence of a secret in a public response, not the existence of <code>robots.txt</code> itself. That file provides crawler guidance; it is not an access-control mechanism.</p>
+<h3>3.3 Authentication and command execution</h3>
+<p>After authentication, the application displayed the Command Panel.</p>
+<figure class="evidence"><img src="../../assets/images/pickle-rick/login.webp" alt="The lab login page, captured before entering credentials." loading="lazy"><figcaption>The lab login page, captured before entering credentials.</figcaption></figure><figure class="evidence"><img src="../../assets/images/pickle-rick/command-panel.webp" alt="Authenticated Command Panel with an empty command field." loading="lazy"><figcaption>Authenticated Command Panel with an empty command field.</figcaption></figure>
+<p>I used basic, read-only diagnostics to verify that the interface ran OS commands and to identify the account and working directory:</p>
+<div class="terminal"><div class="terminal-head">Observed diagnostic output</div><pre><code><span class="cmd">id</span>
+uid=33(www-data) gid=33(www-data) groups=33(www-data)
+
+<span class="cmd">whoami</span>
+www-data
+
+<span class="cmd">pwd</span>
+/var/www/html</code></pre></div>
+<p>The output confirmed execution as <code>www-data</code> in the web root, not as root. The panel is an intentional authenticated feature of the lab; this is evidence of remote OS command execution through that feature, not evidence of command injection or an authentication bypass.</p>
+<h3>3.4 Filesystem permissions and first ingredient</h3>
+<p>The directory listing revealed application files, a clue and the first ingredient. In particular, <code>index.html</code> was world-writable.</p>
+<div class="terminal"><div class="terminal-head">Web directory permissions · sensitive file name redacted</div><pre><code><span class="cmd">ls -la</span>
+
+total 40
+drwxr-xr-x 3 root   root   4096 Feb 10  2019 .
+drwxr-xr-x 3 root   root   4096 Feb 10  2019 ..
+-rwxr-xr-x 1 ubuntu ubuntu   17 Feb 10  2019 [ingredient file]
+drwxrwxr-x 2 ubuntu ubuntu 4096 Feb 10  2019 assets
+-rwxr-xr-x 1 ubuntu ubuntu   54 Feb 10  2019 clue.txt
+-rwxr-xr-x 1 ubuntu ubuntu 1105 Feb 10  2019 denied.php
+-rwxrwxrwx 1 ubuntu ubuntu 1062 Feb 10  2019 index.html
+-rwxr-xr-x 1 ubuntu ubuntu 1438 Feb 10  2019 login.php
+-rwxr-xr-x 1 ubuntu ubuntu 2044 Feb 10  2019 portal.php
+-rwxr-xr-x 1 ubuntu ubuntu   17 Feb 10  2019 robots.txt</code></pre></div>
+<p>The first ingredient was recovered from the web directory. The accompanying clue suggested that the other ingredients were elsewhere in the filesystem.</p>
+<div class="terminal"><div class="terminal-head">Clue file · observed contents</div><pre><code>Look around the file system for the other ingredient.</code></pre></div><div class="terminal"><div class="terminal-head">First ingredient · answer withheld</div><pre><code>[REDACTED]</code></pre></div>
+<h2 id="filesystem">4. Second Ingredient</h2>
+<p>Inspecting the home-directory inventory revealed a root-owned directory with mode <code>777</code>. Root ownership alone did not protect it from other local identities.</p>
+<div class="terminal"><div class="terminal-head">Home directory inventory · one directory name anonymized</div><pre><code><span class="cmd">ls -la /home</span>
+
+total 16
+drwxr-xr-x  4 root   root   4096 Feb 10  2019 .
+drwxr-xr-x 23 root   root   4096 Dec 26 08:50 ..
+drwxrwxrwx  2 root   root   4096 Feb 10  2019 [user directory]
+drwxr-xr-x  5 ubuntu ubuntu 4096 Jul 11  2024 ubuntu</code></pre></div>
+<p>The second ingredient was recovered from a user directory. The filename contained whitespace, which highlighted the practical importance of shell argument handling.</p>
+<div class="terminal"><div class="terminal-head">Second ingredient · answer withheld</div><pre><code>[REDACTED]</code></pre></div>
+<h3>Command restrictions</h3>
+<p>The panel rejected a command, but the ingredient could still be read. The observed behavior demonstrates that blocking selected commands was insufficient to isolate the service. I did not inspect the filter implementation, so I cannot establish whether it relied on a literal denylist. The more relevant boundary is what the process may access or execute under its OS identity.</p>
+<h2 id="privileges">5. Third Ingredient and Privilege Escalation</h2>
+<p>The sudo policy assigned to <code>www-data</code> permitted unrestricted execution as any user without password verification. This was the most consequential configuration weakness because it removed the boundary between the web service and administrator privileges.</p>
+<div class="terminal"><div class="terminal-head">Sudo policy inspection · hostname anonymized</div><pre><code><span class="cmd">sudo -l</span>
+
+Matching Defaults entries for www-data on pickle-rick.example:
+    env_reset, mail_badpass, secure_path=/usr/local/sbin\:/usr/local/bin\:/usr/sbin\:/usr/bin\:/sbin\:/bin\:/snap/bin
+
+User www-data may run the following commands on pickle-rick.example:
+    (ALL) NOPASSWD: ALL</code></pre></div>
+<p>The final result was recorded after the sudo assessment. The policy indicates that administrative execution was permitted, and the result screenshot contains the third ingredient. The preserved evidence does not independently establish a root execution context or the full extent of administrative access.</p>
+<div class="terminal"><div class="terminal-head">Third ingredient · answer withheld</div><pre><code>[REDACTED]</code></pre></div>
+<h2 id="findings">6. Findings</h2>
+<p>Ratings reflect the access required, the observed impact and plausible consequences in production. Command restrictions are grouped with the command interface rather than counted as a separate finding.</p>
+<div class="table-wrap"><table class="findings-index"><thead><tr><th>ID</th><th>Finding</th><th>Severity</th></tr></thead><tbody><tr><td>F-01</td><td>Public exposure of authentication credentials</td><td>High</td></tr><tr><td>F-02</td><td>Insufficiently isolated authenticated command interface</td><td>High</td></tr><tr><td>F-03</td><td>Excessive filesystem permissions</td><td>Medium</td></tr><tr><td>F-04</td><td>Unrestricted passwordless sudo for the web service</td><td>High</td></tr></tbody></table></div>
+<section class="finding" aria-label="F-01 Public exposure of authentication credentials"><div class="finding-top"><span class="finding-id">F-01</span><span class="severity">Severity: High</span></div><h4>Public exposure of authentication credentials</h4><dl><div><dt>Description</dt><dd>A public HTML comment and text response disclosed working credentials.</dd></div><div><dt>Evidence</dt><dd>Sections 3.1–3.3: redacted HTML comment, recorded 17-byte HTTP 200 response and screenshots of the login page and authenticated Command Panel.</dd></div><div><dt>Security impact</dt><dd>An unauthenticated visitor could obtain credentials for the privileged application feature. High because successful authentication was demonstrated.</dd></div><div><dt>Remediation</dt><dd>Remove secrets from public files and comments; rotate exposed credentials and review deployments for similar leaks.</dd></div></dl></section><section class="finding" aria-label="F-02 Insufficiently isolated authenticated command interface"><div class="finding-top"><span class="finding-id">F-02</span><span class="severity">Severity: High</span></div><h4>Insufficiently isolated authenticated command interface</h4><dl><div><dt>Description</dt><dd>The authenticated panel executes OS commands as the web service account. Selected commands were blocked, but file access was not effectively constrained. The feature is intentional in this CTF; no injection vulnerability or unauthenticated command execution was demonstrated.</dd></div><div><dt>Evidence</dt><dd>Section 3.3: Command Panel screenshot and diagnostic output; section 4: a command was rejected, yet the ingredient was retrieved.</dd></div><div><dt>Security impact</dt><dd>An authenticated user could perform OS-level operations beyond the intended application boundary. High due to the demonstrated command execution and access to server-side data; authentication is a prerequisite.</dd></div><div><dt>Remediation</dt><dd>Remove generic command execution from production interfaces. Use narrowly defined operations, enforce authorization and isolate the service account. Do not rely on blocked command names.</dd></div></dl></section><section class="finding" aria-label="F-03 Excessive filesystem permissions"><div class="finding-top"><span class="finding-id">F-03</span><span class="severity">Severity: Medium</span></div><h4>Excessive filesystem permissions</h4><dl><div><dt>Description</dt><dd>The web page and a root-owned home directory were writable by all local identities (mode 777).</dd></div><div><dt>Evidence</dt><dd>Sections 3.4 and 4: directory listing and permission bits. No file modification is documented as part of the assessment.</dd></div><div><dt>Security impact</dt><dd>A local or compromised service account could potentially alter content or directory entries, affecting integrity. Medium because modification was not demonstrated and local access is required.</dd></div><div><dt>Remediation</dt><dd>Assign ownership to deployment and user identities; grant the web service only required access and remove unnecessary world-write permissions.</dd></div></dl></section><section class="finding" aria-label="F-04 Unrestricted passwordless sudo for the web service"><div class="finding-top"><span class="finding-id">F-04</span><span class="severity">Severity: High</span></div><h4>Unrestricted passwordless sudo for the web service</h4><dl><div><dt>Description</dt><dd>The sudo policy allowed the web service account to execute commands as any user without re-authentication.</dd></div><div><dt>Evidence</dt><dd>Section 5: recorded sudo policy output and the recorded third objective (answer redacted). The policy confirms permission, but no preserved root-context diagnostic confirms execution as root.</dd></div><div><dt>Security impact</dt><dd>A compromised service account could obtain administrative access. High is assigned to this finding in isolation because service-account access is a prerequisite. Combined with F-01 and F-02, the chain presents a potentially Critical overall risk in a comparable production environment.</dd></div><div><dt>Remediation</dt><dd>Remove unrestricted sudo grants from service identities. If administrative delegation is necessary, narrowly scope it and validate it against the service’s requirements.</dd></div></dl></section>
+<h3>Evidence limitations</h3><p>The console output supports the service, permission and sudo-policy findings. Ingredient values are intentionally omitted from this public report; the completion screenshot confirms the room was solved. No filter implementation review, file modification test or root-context diagnostic is documented.</p><h3>Room completion</h3>
+<div class="table-wrap"><table><thead><tr><th>Ingredient</th><th>Result</th></tr></thead><tbody><tr><td>First ingredient</td><td>Collected</td></tr><tr><td>Second ingredient</td><td>Collected</td></tr><tr><td>Third ingredient</td><td>Collected</td></tr></tbody></table></div>
+<figure class="evidence"><img src="../../assets/images/pickle-rick/completion.webp" alt="TryHackMe room completion confirmation: 100%." loading="lazy"><figcaption>TryHackMe room completion confirmation: 100%.</figcaption></figure>
+<h2 id="lessons">7. Lessons Learned</h2>
+<ul><li>The scan showed SSH and HTTP, but only the web service was relevant to this path. An open port or version string is a starting point, not a finding.</li><li>I initially focused on what the browser displayed. Reviewing the delivered HTML and public responses exposed information the page did not visibly present.</li><li>The command panel demonstrated why authentication alone is not enough: the OS identity and its permissions determine what a compromised session can reach.</li><li>World-writable files and directories deserve separate scrutiny. A permission listing establishes potential write access, but does not prove that data was altered.</li><li>The sudo policy was the clearest example of a failed trust boundary. Defense in depth requires the web service to remain constrained even if the application is compromised.</li></ul>
+<h2 id="conclusion">8. Conclusion</h2>
+<p>I completed the room without using SSH or identifying a version-specific exploit. The exposed credentials made the command panel accessible; restrictive Linux permissions and a limited sudo policy could still have reduced the impact.</p>
+
+<div class="report-end"><a class="text-link" href="../../writeups/tryhackme/">Back to TryHackMe</a><a class="top-button" href="#top">Back to top</a></div></div></div></article>
+</main>
+<footer><div class="shell foot"><span>sudovoodoo</span></div></footer>
+</body>
+</html>
